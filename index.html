@@ -1772,8 +1772,9 @@ function maybeResync() {
 
 // GASから全データを受け取る。合言葉はURLに付けず、POSTの本文に入れて送る（GAS v9〜）。
 // ・応答を読めなかったときは同じ要求をもう1回だけ送る（読むだけの要求なので再送は無害）
-// ・GASが旧版（v8以前）でこの形式を知らないときは bad_request が返るので、
-//   従来の「URLに合言葉を付けたGET」に切り替える（新旧が混ざる間の互換用）
+// ・URLに合言葉を付けたGETには切り替えない（GAS v10 で廃止。合言葉がURLに残るため）。
+//   GASが旧版でこの形式を知らないときは、データとして受け取らずエラーにする
+//   （呼び出し元の catch で「オフライン」表示。手元のデータには触れない）
 async function _fetchAllFromGas() {
   const post = async () => {
     const res = await fetch(getGasUrl(), {
@@ -1787,13 +1788,13 @@ async function _fetchAllFromGas() {
   let data;
   try { data = await post(); }
   catch (e) { data = await post(); }
-  // v7以前のGASは、この要求を「保存」と解釈して { status:'ok' } だけを返す。それも旧版の印として扱う
-  // （データとして受け取ると status キーが保存データに紛れ込む＝落とし穴12）
+  // 旧版のGASの印：v8 は bad_request、v7以前はこの要求を「保存」と解釈して { status:'ok' } だけを返す。
+  // データとして受け取ると status キーが保存データに紛れ込む（落とし穴12）ので、エラーにする。
+  // 判定は「2キー以下」まで確かめる（正常データに status キーが紛れても誤判定しない）。
   const oldGas = data && typeof data === 'object' && Object.keys(data).length <= 2
     && ((data.status === 'error' && data.message === 'bad_request') || data.status === 'ok');
   if (oldGas) {
-    const res = await fetch(getGasUrl() + '?action=getAll&token=' + encodeURIComponent(getSyncToken()), { cache: 'no-store' });
-    data = await res.json();
+    throw new Error('GASが旧版です（POSTでの受信に対応していません）。GASを新しいバージョンでデプロイしてください');
   }
   return data;
 }

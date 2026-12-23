@@ -15,7 +15,8 @@
 //    （スクリプトプロパティ側にのみ保存する）。
 // ============================================================
 //
-// 【版の目印】v9（2026-11）：POSTでの全データ受信（action:'getAll'）／合言葉の間違いを auth_log タブに記録
+// 【版の目印】v10（2026-12）：URLに合言葉を付ける受信（doGet）を廃止。全データの受信は POST の action:'getAll' だけ
+//   （v9：POSTでの全データ受信／合言葉の間違いを auth_log タブに記録）
 //
 // 【シートの保存形式（2026-11 デプロイ v8〜）】
 //   A列＝キー、B列以降＝値（JSON文字列）。
@@ -32,6 +33,7 @@ const LOCK_WAIT_MS = 30000; // ロック待機の上限（ミリ秒）
 const CHUNK_SIZE = 45000;   // 1セルに入れる最大文字数（上限50,000に対する余裕込み）
 const CELL_LIMIT = 50000;   // スプレッドシートの1セル上限
 const AUTH_LOG_SHEET = 'auth_log';  // 合言葉の間違いを記録するタブ（v9〜）
+const VERSION_LABEL = 'v10';        // 動作確認用の文章（doGet）に出す版の目印
 const AUTH_LOG_MAX_ROWS = 2000;     // 記録の上限行数（超えたら古い方から消す）
 
 function getOrCreateSheet() {
@@ -64,6 +66,7 @@ function unauthorizedResponse() {
 // ── 合言葉の間違いの記録（v9〜） ─────────────────────────
 // 通信は止めず、「いつ・何回」間違いがあったかを auth_log タブに残すだけ。
 // 1時間ごとに1行（時間帯／回数／最後の時刻／受信の回数／保存の回数）。
+// kind：'get'＝受信（v10〜は POST の action:'getAll'）／'post'＝保存。
 // 送られてきた合言葉そのものは記録しない（本物に近い打ち間違いが残るのを避ける）。
 // 記録に失敗しても応答には影響させない（全体を try/catch で囲む）。
 function logAuthFailure_(kind) {
@@ -255,17 +258,19 @@ function serialize_(v) {
   return s === undefined ? 'null' : s;
 }
 
-// 全データ取得（GET リクエスト）
+// GET リクエスト：動作確認用の文章だけを返す（v10〜）
+// ※ v9 までは「URLに合言葉を付けたGET」で全データを返していたが、合言葉がURL（閲覧履歴・
+//    ログ）に残るため廃止した。合言葉は受け取らず、データも返さない（auth_log にも記録しない）。
+// ※ JSON のエラー応答は返さない。古いキャッシュ版アプリがGETで受信したとき、
+//    それをデータとして保存してしまうため（CLAUDE.md 落とし穴12）。
+//    テキストは JSON として読めないので、古いアプリは「オフライン」表示になるだけで済む。
 function doGet(e) {
-  // ── 認証チェック ──
-  // ※ URLに合言葉を付ける受信は旧アプリ用の互換経路（v9〜のアプリは doPost の action:'getAll' を使う）。
-  //    全端末が新しいアプリになったら、ここで受け付けをやめる予定。
-  const token = e.parameter && e.parameter.token;
-  if (!isAuthorized(token)) { logAuthFailure_('get'); return unauthorizedResponse(); }
-  return readAllResponse_();
+  return ContentService
+    .createTextOutput('あお健康管理 GAS は動いています（' + VERSION_LABEL + '）。データの読み書きはアプリから行います。')
+    .setMimeType(ContentService.MimeType.TEXT);
 }
 
-// 全データを読んで返す（doGet と、doPost の action:'getAll' の共通処理）
+// 全データを読んで返す（doPost の action:'getAll' の処理）
 function readAllResponse_() {
   // ── ロック取得（書き込みの途中を読まないため） ──
   const lock = LockService.getScriptLock();
@@ -292,7 +297,7 @@ function readAllResponse_() {
 }
 
 // データ保存・全データ受信（POST リクエスト）
-//   受信: { action:'getAll', token }  … doGet と同じ内容を返す（v9〜）
+//   受信: { action:'getAll', token }  … 全データを { キー: 値 } で返す（v9〜。v10〜は受信はこれだけ）
 //   一括: { bulk:true, data:{キー:値,…}, token, force? }
 //   1件 : { key, value, token }
 //   オプション:
@@ -310,9 +315,10 @@ function doPost(e) {
   }
 
   // ── 認証チェック ──
-  if (!isAuthorized(body.token)) { logAuthFailure_('post'); return unauthorizedResponse(); }
+  // 合言葉の間違いは、受信（action:'getAll'）なら「うち受信」、それ以外は「うち保存」に数える
+  if (!isAuthorized(body.token)) { logAuthFailure_(body.action === 'getAll' ? 'get' : 'post'); return unauthorizedResponse(); }
 
-  // 全データの受信（v9〜）：合言葉をURLに付けずに済むよう、POSTでも読めるようにしている
+  // 全データの受信（v9〜）：合言葉はURLではなく本文で受け取る
   if (body.action === 'getAll') return readAllResponse_();
 
   // 受け取ったデータを { キー: 値 } の形にそろえる

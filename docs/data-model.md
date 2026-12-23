@@ -85,7 +85,8 @@ ao-health-management-sp のデータ構造・キー名・保存先・同期方�
 - **副保存先＝スプレッドシート「あお健康管理AP」の data シート**
   - クラウドのバックアップ兼・端末間同期用。
   - 形式：A列＝キー名、B列＝JSON文字列（1行1キー）。
-  - GAS側 `doPost` が書き込み、`doGet` が `JSON.parse` でオブジェクトに戻す。
+  - GAS側 `doPost` が書き込み、`doPost` の `action:'getAll'` が `JSON.parse` でオブジェクトに戻して返す
+    （v9 までは `doGet` も同じものを返していた。v10 で廃止）。
   - 同期の往復フロー（pushAllToCloud / syncFromCloud）の詳細は [sync.md](sync.md) を参照。
 
 「シートが空に見える」原因は仕様どおりで異常ではない:
